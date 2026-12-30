@@ -9,6 +9,7 @@
    gradient boosting, each inside one pipeline (imputation, scaling, one-hot encoding), so nothing is fitted on test.
 5. The best model by CV is scored once on the test set, with a 95% bootstrap interval, plus permutation importance.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -46,12 +47,14 @@ from sklearn.model_selection import (
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
+LEAK_SCORE = 0.98  # one column alone this predictive is treated as a leak
+
 
 @dataclass
 class Profile:
     rows: int
     columns: dict[str, dict]
-    task: str                          # classification | regression
+    task: str  # classification | regression
     dropped: dict[str, str] = field(default_factory=dict)
 
 
@@ -65,13 +68,18 @@ def profile(df: pd.DataFrame, target: str) -> Profile:
     cols = {}
     for c in df.columns:
         s = df[c]
-        cols[c] = {"dtype": str(s.dtype), "missing": float(s.isna().mean()), "unique": int(s.nunique()),
-                   "numeric": bool(pd.api.types.is_numeric_dtype(s))}
+        cols[c] = {
+            "dtype": str(s.dtype),
+            "missing": float(s.isna().mean()),
+            "unique": int(s.nunique()),
+            "numeric": bool(pd.api.types.is_numeric_dtype(s)),
+        }
     return Profile(len(df), cols, task_of(df[target].dropna()))
 
 
-def leakage(df: pd.DataFrame, target: str, task: str, group: str | None, time: str | None,
-            seed: int = 0) -> dict[str, str]:
+def leakage(
+    df: pd.DataFrame, target: str, task: str, group: str | None, time: str | None, seed: int = 0
+) -> dict[str, str]:
     """Columns to leave out, with the reason."""
     out = {}
     y = df[target]
@@ -89,48 +97,83 @@ def leakage(df: pd.DataFrame, target: str, task: str, group: str | None, time: s
         if s.astype(str).equals(y.astype(str)):
             out[c] = "copy of the target"
             continue
-        x = s.to_frame()
         mask = y.notna()
         try:
-            if task == "classification":
-                if s.nunique() <= 50:
-                    pure = x[mask].assign(_y=y[mask]).groupby(c)["_y"].nunique().max() == 1
-                    if pure and s.nunique() < y.nunique() * 3:
-                        out[c] = "each value maps to exactly one target class (possible leakage)"
-                        continue
-                if pd.api.types.is_numeric_dtype(s) and y.nunique() == 2:
-                    yy = (y[mask] == sorted(y[mask].unique())[1]).astype(int)
-                    auc = roc_auc_score(yy, s[mask].fillna(s.median()))
-                    if max(auc, 1 - auc) > 0.995:
-                        out[c] = f"alone separates the classes (AUC {max(auc, 1 - auc):.3f}): possible leakage"
-            elif pd.api.types.is_numeric_dtype(s):
-                r = np.corrcoef(s[mask].fillna(s.median()), y[mask])[0, 1]
-                if abs(r) > 0.995:
-                    out[c] = f"correlation {r:.3f} with the target: possible leakage"
+            reason = _single_column_leak(s[mask], y[mask], task, seed)
         except ValueError:
-            pass
+            reason = None
+        if reason:
+            out[c] = reason
     return out
+
+
+def _single_column_leak(s: pd.Series, y: pd.Series, task: str, seed: int) -> str | None:
+    """Does this one column, on its own, predict the target almost perfectly?
+
+    Rank-based, so a leak survives any increasing transform (a score the label was cut from, exp, log): Spearman
+    correlation for regression; for classes, a shallow tree on the column alone, scored by cross-validation, which
+    also catches a category that names the outcome. Thresholds and results: eval/leak_bench.py.
+    """
+    from sklearn.tree import DecisionTreeClassifier
+
+    if task == "classification":
+        if pd.api.types.is_numeric_dtype(s):
+            x = s.fillna(s.median()).to_numpy().reshape(-1, 1)
+        else:
+            x = s.astype(str).astype("category").cat.codes.to_numpy().reshape(-1, 1)
+        counts = y.value_counts()
+        if counts.min() < 3:
+            return None
+        cv = StratifiedKFold(n_splits=min(5, int(counts.min())), shuffle=True, random_state=seed)
+        tree = DecisionTreeClassifier(max_leaf_nodes=max(8, 4 * len(counts)), min_samples_leaf=3, random_state=seed)
+        score = cross_val_score(tree, x, y, cv=cv, scoring="balanced_accuracy").mean()
+        if score >= LEAK_SCORE:
+            return f"alone predicts the class (balanced accuracy {score:.3f} in cross-validation): possible leakage"
+        return None
+    if not pd.api.types.is_numeric_dtype(s):
+        return None
+    rho = s.fillna(s.median()).rank().corr(y.rank())
+    if abs(rho) >= LEAK_SCORE:
+        return f"rank correlation {rho:.3f} with the target: possible leakage"
+    return None
 
 
 def preprocessor(X: pd.DataFrame) -> ColumnTransformer:
     num = [c for c in X.columns if pd.api.types.is_numeric_dtype(X[c])]
     cat = [c for c in X.columns if c not in num]
-    return ColumnTransformer([
-        ("num", Pipeline([("impute", SimpleImputer(strategy="median")), ("scale", StandardScaler())]), num),
-        ("cat", Pipeline([("impute", SimpleImputer(strategy="most_frequent")),
-                          ("onehot", OneHotEncoder(handle_unknown="ignore", min_frequency=5))]), cat)])
+    return ColumnTransformer(
+        [
+            ("num", Pipeline([("impute", SimpleImputer(strategy="median")), ("scale", StandardScaler())]), num),
+            (
+                "cat",
+                Pipeline(
+                    [
+                        ("impute", SimpleImputer(strategy="most_frequent")),
+                        ("onehot", OneHotEncoder(handle_unknown="ignore", min_frequency=5)),
+                    ]
+                ),
+                cat,
+            ),
+        ]
+    )
 
 
 def models(task: str, seed: int) -> dict:
     if task == "classification":
-        return {"dummy (majority class)": DummyClassifier(strategy="prior"),
-                "logistic regression": LogisticRegression(max_iter=2000, class_weight="balanced"),
-                "random forest": RandomForestClassifier(n_estimators=300, random_state=seed, n_jobs=-1,
-                                                        class_weight="balanced"),
-                "gradient boosting": HistGradientBoostingClassifier(random_state=seed)}
-    return {"dummy (mean)": DummyRegressor(), "ridge regression": Ridge(alpha=1.0),
-            "random forest": RandomForestRegressor(n_estimators=300, random_state=seed, n_jobs=-1),
-            "gradient boosting": HistGradientBoostingRegressor(random_state=seed)}
+        return {
+            "dummy (majority class)": DummyClassifier(strategy="prior"),
+            "logistic regression": LogisticRegression(max_iter=2000, class_weight="balanced"),
+            "random forest": RandomForestClassifier(
+                n_estimators=300, random_state=seed, n_jobs=-1, class_weight="balanced"
+            ),
+            "gradient boosting": HistGradientBoostingClassifier(random_state=seed),
+        }
+    return {
+        "dummy (mean)": DummyRegressor(),
+        "ridge regression": Ridge(alpha=1.0),
+        "random forest": RandomForestRegressor(n_estimators=300, random_state=seed, n_jobs=-1),
+        "gradient boosting": HistGradientBoostingRegressor(random_state=seed),
+    }
 
 
 def metrics(task: str, y, pred, proba=None) -> dict[str, float]:
@@ -142,14 +185,17 @@ def metrics(task: str, y, pred, proba=None) -> dict[str, float]:
         elif proba is not None:
             out["roc_auc"] = roc_auc_score(y, proba, multi_class="ovr")
         return out
-    return {"mae": mean_absolute_error(y, pred), "rmse": float(np.sqrt(mean_squared_error(y, pred))),
-            "r2": r2_score(y, pred)}
+    return {
+        "mae": mean_absolute_error(y, pred),
+        "rmse": float(np.sqrt(mean_squared_error(y, pred))),
+        "r2": r2_score(y, pred),
+    }
 
 
 @dataclass
 class Report:
     profile: Profile
-    cv: dict[str, tuple[float, float]]        # model -> (mean, sd) of the CV score
+    cv: dict[str, tuple[float, float]]  # model -> (mean, sd) of the CV score
     scoring: str
     best: str
     test: dict[str, float]
@@ -160,8 +206,16 @@ class Report:
     n_test: int
 
 
-def run(df: pd.DataFrame, target: str, group: str | None = None, time: str | None = None, test_size: float = 0.2,
-        seed: int = 17, folds: int = 5, boots: int = 1000) -> Report:
+def run(
+    df: pd.DataFrame,
+    target: str,
+    group: str | None = None,
+    time: str | None = None,
+    test_size: float = 0.2,
+    seed: int = 17,
+    folds: int = 5,
+    boots: int = 1000,
+) -> Report:
     df = df[df[target].notna()].reset_index(drop=True)
     prof = profile(df, target)
     prof.dropped = leakage(df, target, prof.task, group, time, seed)
@@ -169,7 +223,7 @@ def run(df: pd.DataFrame, target: str, group: str | None = None, time: str | Non
     if not feats:
         raise ValueError("no usable feature columns left after the checks")
     X, y = df[feats], df[target]
-    if prof.task == "classification":                  # integer codes in a stable order
+    if prof.task == "classification":  # integer codes in a stable order
         labels = sorted(y.unique(), key=str)
         y = y.map({c: i for i, c in enumerate(labels)}).astype(int)
     if time:
@@ -194,8 +248,11 @@ def run(df: pd.DataFrame, target: str, group: str | None = None, time: str | Non
         cvs = GroupKFold(folds)
         groups = df[group].iloc[tr]
     else:
-        cvs = StratifiedKFold(folds, shuffle=True, random_state=seed) if prof.task == "classification" else \
-            KFold(folds, shuffle=True, random_state=seed)
+        cvs = (
+            StratifiedKFold(folds, shuffle=True, random_state=seed)
+            if prof.task == "classification"
+            else KFold(folds, shuffle=True, random_state=seed)
+        )
         groups = None
     cv = {}
     for name, est in models(prof.task, seed).items():
@@ -224,7 +281,6 @@ def run(df: pd.DataFrame, target: str, group: str | None = None, time: str | Non
         for k, v in m.items():
             samples[k].append(v)
     ci = {k: (float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))) for k, v in samples.items() if v}
-    imp = permutation_importance(pipe, Xte, yte, n_repeats=10, random_state=seed,
-                                 scoring="roc_auc" if binary else None)
+    imp = permutation_importance(pipe, Xte, yte, n_repeats=10, random_state=seed, scoring="roc_auc" if binary else None)
     ranked = sorted(zip(feats, imp.importances_mean, strict=True), key=lambda t: -t[1])
     return Report(prof, cv, scoring, best, test, ci, [(f, float(v)) for f, v in ranked], split, len(tr), len(te))

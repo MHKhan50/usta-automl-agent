@@ -1,4 +1,5 @@
 """usta DATA.csv --target COLUMN [--group COLUMN] [--time COLUMN] [--out out]"""
+
 from __future__ import annotations
 
 import argparse
@@ -26,8 +27,10 @@ def main(argv=None) -> int:
     a.out.mkdir(parents=True, exist_ok=True)
     (a.out / "report.md").write_text(markdown(r, a.target), encoding="utf-8")
     figures(r, a.out)
-    print(f"best {r.best}; test {', '.join(f'{k} {v:.3f}' for k, v in r.test.items())}; "
-          f"left out: {', '.join(r.profile.dropped) or 'none'}; written to {a.out}/report.md")
+    print(
+        f"best {r.best}; test {', '.join(f'{k} {v:.3f}' for k, v in r.test.items())}; "
+        f"left out: {', '.join(r.profile.dropped) or 'none'}; written to {a.out}/report.md"
+    )
     return 0
 
 

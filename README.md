@@ -19,10 +19,34 @@ usta visits.csv --target no_show --time appointment_date        # the latest vis
 | Step | What happens |
 |---|---|
 | Profile | types, missing values, unique counts; classification or regression from the target |
-| Leakage | constant columns, ID-like columns, copies of the target, a category that maps one-to-one to the target, a number that alone separates the classes (AUC > 0.995) or correlates above 0.995: reported and left out, with the reason |
+| Leakage | constant columns, ID-like columns, copies of the target, any single column that alone predicts the target almost perfectly (a shallow tree on that column scores balanced accuracy ≥ 0.98 in cross-validation; rank correlation ≥ 0.98 for regression), so a leak survives a renamed copy, a transform or a category that names the outcome: reported and left out, with the reason |
 | Split | stratified, by group (`--group`) or by time (`--time`), chosen before any model is fitted |
 | Baselines | dummy, linear (logistic or ridge), random forest, gradient boosting, each in one pipeline with imputation, scaling and one-hot encoding fitted on training folds only |
 | Test | the best model by CV, scored once; 95% bootstrap intervals; permutation importance |
+
+## How well the leakage check works
+
+Measured by `eval/leak_bench.py` (16 seconds on a laptop): leaks of five kinds planted one at a time into five real
+datasets bundled with scikit-learn, 10 seeds each (440 runs). Every honest column is a chance for a false alarm.
+
+| Leak planted | Caught (v0.1 check) | Caught (now) | Held-out sets |
+|---|---|---|---|
+| exact copy under another name | 100% | 100% | 100% |
+| increasing transform of the target (e.g. the score a label was cut from) | 20% | **100%** | 100% |
+| copy with 1% of values corrupted | 30% | **100%** | 100% |
+| copy with 5% corrupted | 0% | 40% | 35% |
+| copy with 15% corrupted | 0% | 0% | 0% |
+| unique row number | 100% | 100% | 100% |
+| category naming the outcome | 100% | 100% | 100% |
+| **honest columns dropped (false alarms)** | 0% | **0%** | **0%** |
+
+The v0.1 check used linear correlation and a two-class AUC, so it missed curved transforms and most leaks in
+multi-class targets. The check was then rebuilt and its threshold chosen on these five datasets; the *held-out*
+column comes from two synthetic sets with very strong but honest features (class separation 2.5, low noise), never
+used while choosing it (170 runs). A leak that is only 85% accurate is not caught: at that point it looks like a
+very good feature, and only domain knowledge can tell the two apart.
+
+![Leak detection by kind and by corruption](figures/leak_bench.png)
 
 ## Example
 
@@ -37,7 +61,10 @@ a perfect and meaningless score.
 ## Limits
 
 - Baselines, not tuned models: the point is a trustworthy starting score and a list of data problems.
-- The leakage rules catch the common cases; a leak hidden in a combination of columns needs domain knowledge.
+- The leakage check looks at one column at a time. A leak spread over a combination of columns, or a copy with more
+  than about 5% of its values changed, is not caught (see the table above).
+- The benchmark plants synthetic leaks into public datasets; real leaks (a discharge code, a post-event timestamp)
+  can be subtler.
 - Permutation importance spreads credit across correlated features.
 
 ## Development
@@ -45,7 +72,8 @@ a perfect and meaningless score.
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-ruff check src tests examples && pytest -q
+ruff check src tests examples eval && pytest -q
+python eval/leak_bench.py                 # leakage benchmark, about 16 seconds
 ```
 
 ## Authors
