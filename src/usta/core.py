@@ -204,6 +204,12 @@ class Report:
     split: str
     n_train: int
     n_test: int
+    pipe: object = field(default=None, repr=False)  # the fitted best pipeline
+    X_test: object = field(default=None, repr=False)
+    y_test: object = field(default=None, repr=False)
+    labels: list = field(default_factory=list)  # class names in code order (classification)
+    X_train: object = field(default=None, repr=False)
+    y_train: object = field(default=None, repr=False)
 
 
 def run(
@@ -283,4 +289,5 @@ def run(
     ci = {k: (float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))) for k, v in samples.items() if v}
     imp = permutation_importance(pipe, Xte, yte, n_repeats=10, random_state=seed, scoring="roc_auc" if binary else None)
     ranked = sorted(zip(feats, imp.importances_mean, strict=True), key=lambda t: -t[1])
-    return Report(prof, cv, scoring, best, test, ci, [(f, float(v)) for f, v in ranked], split, len(tr), len(te))
+    return Report(prof, cv, scoring, best, test, ci, [(f, float(v)) for f, v in ranked], split, len(tr), len(te),
+                  pipe, Xte, yte, labels if prof.task == "classification" else [], Xtr, ytr)

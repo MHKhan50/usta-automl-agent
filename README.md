@@ -14,6 +14,32 @@ usta examples/diabetes.csv --target target --group patient_id   # no patient on 
 usta visits.csv --target no_show --time appointment_date        # the latest visits become the test set
 ```
 
+## Full analysis and more
+
+```bash
+usta full examples/breast_cancer.csv --target benign --fair site --tune --urdu   # everything below, in out/
+usta clean data.xlsx                                   # cleaning report and a cleaned copy
+usta drift train.csv new_month.parquet                 # what changed (PSI per column); exit 1 on a real shift
+usta forecast sales.csv --time week --target sales --horizon 12
+usta predict out/model.joblib new.csv                  # score new rows with the saved model
+usta serve out/model.joblib                            # POST JSON records to http://127.0.0.1:8791/predict
+usta notebook data.csv --target y --kaggle mhkhan50/usta-baseline --dataset mhkhan50/my-data
+```
+
+| Part | What it does |
+|---|---|
+| Files | CSV, Excel, Parquet (with pyarrow), JSON and JSON Lines |
+| Cleaning | duplicates, spaces, placeholders like "NA" or "?", numbers stored as text, mixed capitals, far outliers, impossible negatives; every change listed |
+| Drift | population stability index per column (under 0.1 stable, above 0.25 a real shift), new and missing columns |
+| Tuning | random search for gradient boosting, cross-validated on training data only; says plainly when tuning did not help |
+| Classes | class shares and the F1-best threshold chosen on training folds, then checked once on the test set |
+| Calibration | expected calibration error before and after isotonic calibration, with a reliability chart |
+| Fairness | per-group size, selection rate, true- and false-positive rates (or error), and the ratio to the best group |
+| Explanations | per-row: how far each feature moves the prediction when set to a typical value (a SHAP-style approximation) |
+| Error slices | the feature ranges and categories where the model is worst |
+| Forecasting | gradient boosting on step changes, backtested against the seasonal-naive forecast; the naive one is used if it wins |
+| Outputs | model card, saved model, a notebook that reruns the analysis, Kaggle `kernel-metadata.json`, a Roman Urdu summary |
+
 ## Easy start (no terminal needed)
 
 1. Download this repository (green **Code** button → **Download ZIP**) and unzip it, or clone it.
