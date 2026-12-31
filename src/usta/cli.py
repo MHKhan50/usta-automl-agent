@@ -42,7 +42,7 @@ def main(argv=None) -> int:
     return 0
 
 
-SUB = {"full", "clean", "drift", "forecast", "predict", "serve", "notebook"}
+SUB = {"full", "clean", "drift", "forecast", "predict", "serve", "notebook", "write"}
 
 
 def _common(p) -> None:
@@ -86,6 +86,10 @@ def _more(args: list[str]) -> int:
     sv = sub.add_parser("serve", help="a small prediction server on this computer (POST /predict)")
     sv.add_argument("model", type=Path)
     sv.add_argument("--port", type=int, default=8791)
+    wr = sub.add_parser("write", help="a Methods and Results draft and a plain-language explanation of a run")
+    _common(wr)
+    wr.add_argument("--name", default="the dataset", help="how the draft names the data")
+    wr.add_argument("--model", help="a local Ollama model to reword the plain explanation, e.g. qwen2.5:7b")
     nb = sub.add_parser("notebook", help="a notebook that reruns the analysis, with Kaggle push files")
     nb.add_argument("data")
     nb.add_argument("--target", required=True)
@@ -96,6 +100,18 @@ def _more(args: list[str]) -> int:
     nb.add_argument("--dataset", help="Kaggle dataset slug the notebook reads")
     nb.add_argument("--out", type=Path, default=Path("out/notebook"))
     a = p.parse_args(args)
+    if a.cmd == "write":
+        from . import core, write
+
+        df = more.load(a.data)
+        r = core.run(df, a.target, a.group, a.time, seed=a.seed)
+        a.out.mkdir(parents=True, exist_ok=True)
+        (a.out / "methods_results.md").write_text(write.methods_results(r, a.target, a.name), encoding="utf-8")
+        text, src = write.plain(r, a.target, a.model)
+        (a.out / "plain_explanation.md").write_text(text + "\n", encoding="utf-8")
+        print(text)
+        print(f"({src} wording) written: {a.out}/methods_results.md and plain_explanation.md")
+        return 0
 
     if a.cmd == "clean":
         notes, cleaned = more.cleaning(more.load(a.data))

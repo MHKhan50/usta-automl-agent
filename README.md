@@ -113,6 +113,21 @@ ruff check src tests examples eval && pytest -q
 python eval/leak_bench.py                 # leakage benchmark, about 16 seconds
 ```
 
+## Write-up: Methods and Results draft, and a plain-language explanation
+
+```bash
+usta write data.csv --target outcome --name "the clinic referral data"
+usta write data.csv --target outcome --model qwen2.5:7b     # a local model rewords the plain explanation
+```
+
+- `methods_results.md`: Methods (data, split, preprocessing, models, cross-validation, bootstrap intervals,
+  permutation importance) and Results (the cross-validation table, the test scores with 95% intervals, the
+  baseline, the top features), with every number taken from the run, plus limitations to keep or edit. It is a
+  draft for the author to check and rewrite in their own words.
+- `plain_explanation.md`: the result for someone with no statistics background. With `--model`, a local Ollama
+  model may reword it, and its text is kept only if every number in it appears in the run's facts; if it adds a
+  number, or Ollama is not running, the fixed wording is used.
+
 ## Authors
 
 **Muzammal Hussain** — Software engineer, data scientist and AI researcher based in Glasgow, United Kingdom
