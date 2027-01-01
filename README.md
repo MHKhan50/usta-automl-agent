@@ -137,6 +137,18 @@ numbers the models can use. Such columns are unique row by row, so they are not 
 - **Images:** colour histograms, brightness, contrast and size, with nothing to download. Set
   `USTA_IMAGE_EMBEDDER=clip-ViT-B-32` to use CLIP image embeddings.
 
+
+## Use it as an MCP server
+
+MCP (Model Context Protocol) is the open standard agents and AI apps use to find and call each other's tools.
+`usta-mcp` (or `python -m usta.mcp_server`) starts USTA as an MCP server over stdio, with no extra packages:
+its commands become tools that MUAVİN, other agents, or any MCP client can call. Commands that serve, send, publish
+or delete are not offered, so a person still takes those steps. A client configuration looks like:
+
+```json
+{"mcpServers": {"usta": {"command": "usta-mcp"}}}
+```
+
 ## Authors
 
 **Muzammal Hussain** — Software engineer, data scientist and AI researcher based in Glasgow, United Kingdom

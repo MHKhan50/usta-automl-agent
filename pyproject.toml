@@ -18,6 +18,7 @@ dev = ["pytest>=7", "ruff>=0.6", "matplotlib>=3.7", "openpyxl>=3.1"]
 
 [project.scripts]
 usta = "usta.cli:main"
+usta-mcp = "usta.mcp_server:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

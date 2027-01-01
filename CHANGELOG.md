@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- MCP server (`usta-mcp`): the agent's commands as tools for other agents and MCP clients.
 - Text and image columns: TF-IDF or sentence embeddings for free text, image statistics or CLIP for image paths; such columns are no longer dropped as IDs.
 
 All notable changes to this project, newest first.
