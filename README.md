@@ -128,6 +128,15 @@ usta write data.csv --target outcome --model qwen2.5:7b     # a local model rewo
   model may reword it, and its text is kept only if every number in it appears in the run's facts; if it adds a
   number, or Ollama is not running, the fixed wording is used.
 
+## Text and image columns
+
+USTA finds free-text columns (notes, descriptions, reviews) and columns of image file paths, and turns them into
+numbers the models can use. Such columns are unique row by row, so they are not dropped as IDs.
+- **Text:** TF-IDF of words and word pairs, reduced to 64 numbers. Set `USTA_TEXT_EMBEDDER=all-MiniLM-L6-v2` to
+  use sentence embeddings (needs `sentence-transformers`).
+- **Images:** colour histograms, brightness, contrast and size, with nothing to download. Set
+  `USTA_IMAGE_EMBEDDER=clip-ViT-B-32` to use CLIP image embeddings.
+
 ## Authors
 
 **Muzammal Hussain** — Software engineer, data scientist and AI researcher based in Glasgow, United Kingdom

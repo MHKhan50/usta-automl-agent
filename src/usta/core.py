@@ -92,7 +92,9 @@ def leakage(
             out[c] = "constant"
             continue
         if s.nunique() >= 0.95 * n and not pd.api.types.is_float_dtype(s):
-            out[c] = "ID-like (almost every value unique)"
+            from .embed import is_image, is_text
+            if not (is_text(s) or is_image(s)):    # free text and image paths are unique by nature
+                out[c] = "ID-like (almost every value unique)"
             continue
         if s.astype(str).equals(y.astype(str)):
             out[c] = "copy of the target"
@@ -139,10 +141,16 @@ def _single_column_leak(s: pd.Series, y: pd.Series, task: str, seed: int) -> str
 
 
 def preprocessor(X: pd.DataFrame) -> ColumnTransformer:
+    """Numbers scaled, categories one-hot, free text and image paths turned into embeddings (usta.embed)."""
+    from .embed import ImageEmbedder, TextEmbedder, is_image, is_text
+
     num = [c for c in X.columns if pd.api.types.is_numeric_dtype(X[c])]
-    cat = [c for c in X.columns if c not in num]
+    images = [c for c in X.columns if c not in num and is_image(X[c])]
+    texts = [c for c in X.columns if c not in num and c not in images and is_text(X[c])]
+    cat = [c for c in X.columns if c not in num and c not in images and c not in texts]
+    extra = [(f"text:{c}", TextEmbedder(), [c]) for c in texts] + [(f"image:{c}", ImageEmbedder(), [c]) for c in images]
     return ColumnTransformer(
-        [
+        extra + [
             ("num", Pipeline([("impute", SimpleImputer(strategy="median")), ("scale", StandardScaler())]), num),
             (
                 "cat",
